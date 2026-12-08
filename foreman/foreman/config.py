@@ -38,7 +38,22 @@ class Config:
         return os.environ.get(self.raw["gateway"].get("api_key_env", ""), "none") or "none"
 
     def role_model(self, role: str) -> str:
-        return self.raw["roles"][role]
+        roles = self.raw["roles"]
+        if role in roles:
+            return roles[role]
+        return roles["planner"]          # architect/vision fall back to the planner
+
+    def worker_rungs(self) -> list[str]:
+        """Worker models in escalation order, cloud rungs dropped unless allowed."""
+        esc = self.raw.get("escalation") or {}
+        allow = esc.get("allow_cloud", False)
+        rungs = [r["model"] for r in esc.get("rungs", []) if allow or not r.get("cloud")]
+        return rungs or [self.role_model("worker")]
+
+    def worker_for_iteration(self, iteration: int) -> str:
+        rungs = self.worker_rungs()
+        per = max(1, (self.raw.get("escalation") or {}).get("iters_per_rung", 2))
+        return rungs[min((iteration - 1) // per, len(rungs) - 1)]
 
     @property
     def harness(self) -> dict:
@@ -52,8 +67,9 @@ class Config:
         return self.raw["loop"]
 
     def path(self, key: str) -> Path:
-        p = Path(os.path.expanduser(self.raw["workspace"][key]))
-        if key in ("root", "logs"):
+        defaults = {"memory": "~/foreman/memory"}
+        p = Path(os.path.expanduser(self.raw["workspace"].get(key) or defaults[key]))
+        if key in ("root", "logs", "memory"):
             p.mkdir(parents=True, exist_ok=True)
         else:
             p.parent.mkdir(parents=True, exist_ok=True)

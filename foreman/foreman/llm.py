@@ -15,8 +15,8 @@ class LLM:
         self.client = httpx.Client(timeout=timeout)
 
     def chat(self, role: str, messages: list[dict], temperature: float = 0.2,
-             max_tokens: int = 8192) -> str:
-        model = self.cfg.role_model(role)
+             max_tokens: int = 8192, model: str | None = None) -> str:
+        model = model or self.cfg.role_model(role)
         r = self.client.post(
             f"{self.cfg.base_url}/chat/completions",
             headers={"Authorization": f"Bearer {self.cfg.api_key}"},
@@ -31,6 +31,16 @@ class LLM:
         """Ask for JSON and parse it leniently (models love ```json fences)."""
         text = self.chat(role, messages, **kw)
         return parse_json(text)
+
+
+def image_message(text: str, png_paths: list[str]) -> dict:
+    """An OpenAI-style user message carrying screenshots as data URLs (works for local VLMs and Claude)."""
+    import base64
+    parts: list[dict] = [{"type": "text", "text": text}]
+    for p in png_paths:
+        b64 = base64.b64encode(open(p, "rb").read()).decode()
+        parts.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
+    return {"role": "user", "content": parts}
 
 
 def parse_json(text: str) -> dict:

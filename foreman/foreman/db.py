@@ -34,11 +34,37 @@ CREATE TABLE IF NOT EXISTS events (
   kind     TEXT NOT NULL,             -- plan | work | test | review | info | error | human
   message  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS epics (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  title       TEXT NOT NULL,
+  goal        TEXT NOT NULL,
+  repo        TEXT NOT NULL,
+  base_branch TEXT NOT NULL DEFAULT 'main',
+  branch      TEXT,                   -- foreman/epic-<id>: tasks merge here automatically
+  status      TEXT NOT NULL DEFAULT 'planning',
+      -- planning | running | blocked | needs_review | done | failed | cancelled
+  result      TEXT,
+  created_at  REAL NOT NULL,
+  updated_at  REAL NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status, priority DESC, id);
 CREATE INDEX IF NOT EXISTS idx_events_task ON events(task_id, id);
 """
 
 TERMINAL = {"done", "failed", "cancelled"}
+
+# Columns added after v0.1; applied to existing databases on open.
+MIGRATIONS = {
+    "tasks": {
+        "epic_id": "INTEGER",              # tasks of an epic build on the epic branch
+        "depends_on": "TEXT",              # JSON list of task ids that must be done first
+        "screenshot_cmd": "TEXT",          # writes a PNG to $FOREMAN_SHOT for a visual check
+        "visual_expect": "TEXT",           # what the screenshot should show
+    },
+    "epics": {
+        "test_cmd": "TEXT",                # default test command for the epic's tasks
+    },
+}
 
 
 class DB:
@@ -46,6 +72,11 @@ class DB:
         self.path = str(path)
         with self.conn() as c:
             c.executescript(SCHEMA)
+            for table, cols in MIGRATIONS.items():
+                have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+                for col, decl in cols.items():
+                    if col not in have:
+                        c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
 
     @contextmanager
     def conn(self):
@@ -59,13 +90,17 @@ class DB:
 
     # ---- tasks ----
     def add_task(self, title: str, goal: str, repo: str, test_cmd: str | None = None,
-                 base_branch: str = "main", priority: int = 0, max_iters: int | None = None) -> int:
+                 base_branch: str = "main", priority: int = 0, max_iters: int | None = None,
+                 epic_id: int | None = None, depends_on: list[int] | None = None,
+                 screenshot_cmd: str | None = None, visual_expect: str | None = None,
+                 status: str = "queued") -> int:
         now = time.time()
         with self.conn() as c:
             cur = c.execute(
-                "INSERT INTO tasks(title,goal,repo,base_branch,test_cmd,priority,max_iters,created_at,updated_at)"
-                " VALUES(?,?,?,?,?,?,?,?,?)",
-                (title, goal, repo, base_branch, test_cmd, priority, max_iters, now, now))
+                "INSERT INTO tasks(title,goal,repo,base_branch,test_cmd,priority,max_iters,epic_id,depends_on,"
+                "screenshot_cmd,visual_expect,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (title, goal, repo, base_branch, test_cmd, priority, max_iters, epic_id,
+                 json.dumps(depends_on or []), screenshot_cmd, visual_expect, status, now, now))
             tid = cur.lastrowid
         self.log(tid, "info", f"queued: {title}")
         return tid
@@ -86,11 +121,15 @@ class DB:
             return [dict(r) for r in c.execute(q, args).fetchall()]
 
     def claim_next(self) -> dict | None:
-        """Atomically move the highest-priority queued task to running."""
+        """Atomically move the highest-priority queued task whose dependencies are done to running."""
         with self.conn() as c:
             c.execute("BEGIN IMMEDIATE")
-            row = c.execute("SELECT * FROM tasks WHERE status='queued' "
-                            "ORDER BY priority DESC, id LIMIT 1").fetchone()
+            done = {r["id"] for r in c.execute("SELECT id FROM tasks WHERE status='done'")}
+            row = None
+            for cand in c.execute("SELECT * FROM tasks WHERE status='queued' ORDER BY priority DESC, id"):
+                if set(json.loads(cand["depends_on"] or "[]")) <= done:
+                    row = cand
+                    break
             if not row:
                 c.execute("COMMIT")
                 return None
@@ -116,6 +155,36 @@ class DB:
         with self.conn() as c:
             n = c.execute("UPDATE tasks SET status='queued' WHERE status='running'").rowcount
         return n
+
+    # ---- epics ----
+    def add_epic(self, title: str, goal: str, repo: str, base_branch: str = "main",
+                 test_cmd: str | None = None) -> int:
+        now = time.time()
+        with self.conn() as c:
+            return c.execute("INSERT INTO epics(title,goal,repo,base_branch,test_cmd,created_at,updated_at)"
+                             " VALUES(?,?,?,?,?,?,?)", (title, goal, repo, base_branch, test_cmd, now, now)).lastrowid
+
+    def get_epic(self, eid: int) -> dict | None:
+        with self.conn() as c:
+            row = c.execute("SELECT * FROM epics WHERE id=?", (eid,)).fetchone()
+        return dict(row) if row else None
+
+    def list_epics(self, limit: int = 20, status: str | None = None) -> list[dict]:
+        q, args = "SELECT * FROM epics", []
+        if status:
+            q, args = q + " WHERE status=?", [status]
+        with self.conn() as c:
+            return [dict(r) for r in c.execute(q + " ORDER BY id DESC LIMIT ?", (*args, limit))]
+
+    def update_epic(self, eid: int, **fields) -> None:
+        fields["updated_at"] = time.time()
+        cols = ", ".join(f"{k}=?" for k in fields)
+        with self.conn() as c:
+            c.execute(f"UPDATE epics SET {cols} WHERE id=?", (*fields.values(), eid))
+
+    def epic_tasks(self, eid: int) -> list[dict]:
+        with self.conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM tasks WHERE epic_id=? ORDER BY id", (eid,))]
 
     # ---- events ----
     def log(self, tid: int, kind: str, message: str) -> None:

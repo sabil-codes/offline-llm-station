@@ -55,6 +55,29 @@ Or from the phone UI, Telegram (`/new ~/code/my-game | Add pause menu | ... | np
 or from Claude (below). Every task runs on its own branch `foreman/<id>-...` in a worktree
 under `~/foreman/work`; your main branch only changes when you approve with merge.
 
+### Epics: big goals, run overnight
+
+```bash
+foreman epic add ~/code/my-game "Inventory system" @inventory-brief.md --test "npm test"
+foreman epic list          # progress: 3/7 tasks done
+foreman epic approve 1     # merges foreman/epic-1 into main
+```
+
+The architect role splits the goal into a task graph. Tasks run in dependency order; each
+approved task merges into `foreman/epic-<id>` automatically, so the next task builds on it.
+Your main branch changes only when you approve the epic.
+
+### What makes it smarter over time
+
+- **Escalation ladder** (`escalation:` in foreman.yaml): 2 attempts on the fast worker, then
+  Qwen3-Coder-Next, then (only if `allow_cloud: true`) Claude, before a human is paged.
+- **Repo memory:** put an `AGENTS.md` in each repo (commands, architecture, rules). Foreman
+  also writes lessons from every finished task to `~/foreman/memory/<repo>.md` and feeds
+  both into every prompt.
+- **Visual checks for games/UI:** give a task `screenshot_cmd` (writes a PNG to
+  `$FOREMAN_SHOT`, e.g. a Playwright script or a headless Godot scene) and `visual_expect`;
+  a vision model (Qwen4-35B-A3B) must pass the screenshot before review.
+
 **Write tasks the way you'd brief a contractor:** one outcome per task, a test command that
 proves it, and constraints. Local models do best on well-scoped tasks; use Claude (or
 yourself) to split a big feature into a queue of small ones.

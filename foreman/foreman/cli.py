@@ -41,6 +41,21 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("id", type=int)
     ap.add_argument("--merge", action="store_true")
 
+    ep = sub.add_parser("epic", help="big goals split into a task graph")
+    esub = ep.add_subparsers(dest="ecmd", required=True)
+    ea = esub.add_parser("add")
+    ea.add_argument("repo")
+    ea.add_argument("title")
+    ea.add_argument("goal", help="the goal, or @file.md")
+    ea.add_argument("--test")
+    ea.add_argument("--base", default="main")
+    esub.add_parser("list")
+    es = esub.add_parser("show")
+    es.add_argument("id", type=int)
+    eap = esub.add_parser("approve")
+    eap.add_argument("id", type=int)
+    eap.add_argument("--no-merge", action="store_true")
+
     d = sub.add_parser("daemon", help="run the agent loop forever")
     d.add_argument("--once", action="store_true", help="drain the queue and exit")
     sub.add_parser("serve", help="run the web API + phone UI")
@@ -80,6 +95,26 @@ def main(argv: list[str] | None = None) -> None:
         print(actions.revise(db, args.id, args.feedback))
     elif args.cmd == "approve":
         print(actions.approve(db, args.id, args.merge))
+    elif args.cmd == "epic":
+        from . import epics
+        if args.ecmd == "add":
+            goal = Path(args.goal[1:]).read_text() if args.goal.startswith("@") else args.goal
+            repo = str(Path(args.repo).expanduser().resolve())
+            if not Path(repo, ".git").exists():
+                sys.exit(f"{repo} is not a git repo")
+            print(f"epic {db.add_epic(args.title, goal, repo, args.base, args.test)} queued for planning")
+        elif args.ecmd == "list":
+            for e in db.list_epics():
+                print(epics.summary(e, db.epic_tasks(e["id"])))
+        elif args.ecmd == "show":
+            e = db.get_epic(args.id)
+            if not e:
+                sys.exit("no such epic")
+            print(epics.summary(e, db.epic_tasks(args.id)), "\n", e["result"] or "", sep="")
+            for t in db.epic_tasks(args.id):
+                print("  " + actions.summary(t), "after", t["depends_on"])
+        elif args.ecmd == "approve":
+            print(epics.approve(db, args.id, merge=not args.no_merge))
     elif args.cmd == "daemon":
         from .loop import daemon
         daemon(cfg, db, once=args.once)

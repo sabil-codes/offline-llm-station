@@ -30,7 +30,7 @@
 </style>
 </head>
 <body>
-<h1><span>Foreman</span><button class="ghost" onclick="showNew()">+ Task</button></h1>
+<h1><span>Foreman</span><span><button class="ghost" onclick="epicsView()">Epics</button> <button class="ghost" onclick="showNew()">+ Task</button></span></h1>
 <div id="view"></div>
 <script>
 const qs = new URLSearchParams(location.search);
@@ -102,6 +102,39 @@ async function create() {
     const t = await api("/api/tasks", {method:"POST", body:JSON.stringify({title:g("title"), goal:g("goal"), repo:g("repo"), test_cmd:g("test")||null, base_branch:g("base")||"main"})});
     detail(t.id);
   } catch (e) { alert(e.message); }
+}
+async function epicsView() {
+  clearTimeout(timer);
+  const eps = await api("/api/epics");
+  view.innerHTML = `<p><a href="#" onclick="list();return false">← tasks</a> · <a href="#" onclick="newEpic();return false">+ New epic</a></p>` +
+    (eps.length ? eps.map(e => {
+      const done = e.tasks.filter(t => t.status === "done").length;
+      return `<div class="card">
+        <div class="row"><strong>Epic ${e.id}: ${esc(e.title)}</strong><span class="st ${e.status}">${e.status.replace("_"," ")}</span></div>
+        <div class="mute">${done}/${e.tasks.length} tasks done · ${esc(e.repo.split("/").pop())}</div>
+        ${e.tasks.map(t => `<div class="ev" onclick="detail(${t.id})"><span class="st ${t.status}">${t.status.replace("_"," ")}</span> #${t.id} ${esc(t.title)}</div>`).join("")}
+        ${e.status === "needs_review" ? `<div class="actions"><button onclick="approveEpic(${e.id})">Approve + merge</button></div>` : ""}
+      </div>`; }).join("") : `<p class="mute">No epics yet.</p>`);
+  timer = setTimeout(epicsView, 10000);
+}
+async function approveEpic(id) { alert((await api(`/api/epics/${id}/approve`, {method:"POST"})).result); epicsView(); }
+function newEpic() {
+  clearTimeout(timer);
+  view.innerHTML = `
+    <p><a href="#" onclick="epicsView();return false">← epics</a></p>
+    <div class="card">
+      <input id="title" placeholder="Epic title, e.g. Inventory system">
+      <input id="repo" placeholder="Repo path on the Mac" value="${esc(localStorage.getItem("lastRepo")||"")}">
+      <textarea id="goal" placeholder="Describe the feature. The architect splits it into small tasks."></textarea>
+      <input id="test" placeholder="Default test command (optional)">
+      <button onclick="createEpic()">Plan it</button>
+    </div>`;
+}
+async function createEpic() {
+  const g = id => document.getElementById(id).value.trim();
+  localStorage.setItem("lastRepo", g("repo"));
+  try { await api("/api/epics", {method:"POST", body:JSON.stringify({title:g("title"), goal:g("goal"), repo:g("repo"), test_cmd:g("test")||null})}); epicsView(); }
+  catch (e) { alert(e.message); }
 }
 list().catch(e => view.innerHTML = `<p class="mute">Could not load tasks (${esc(e.message)}). Open this page once as /?t=YOUR_TOKEN.</p>`);
 </script>

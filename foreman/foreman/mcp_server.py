@@ -33,6 +33,32 @@ def build() -> MCPServer:
         return f"queued task {tid}"
 
     @mcp.tool()
+    def submit_epic(title: str, goal: str, repo: str, test_cmd: str | None = None,
+                    base_branch: str = "main") -> str:
+        """Queue a big goal. The architect model splits it into a graph of small tasks that run
+        unattended on branch foreman/epic-<id>; the human approves the finished epic.
+        Tip: you (Claude) can instead split the goal yourself and call submit_task for each piece."""
+        repo_path = Path(repo).expanduser()
+        if not (repo_path / ".git").exists():
+            return f"{repo} is not a git repository"
+        return f"epic {db.add_epic(title, goal, str(repo_path), base_branch, test_cmd)} queued for planning"
+
+    @mcp.tool()
+    def epic_status(epic_id: int | None = None) -> str:
+        """Without an id: list epics. With an id: the epic and its tasks with statuses and dependencies."""
+        from . import epics
+        if epic_id is None:
+            return "\n".join(epics.summary(e, db.epic_tasks(e["id"])) for e in db.list_epics()) or "no epics"
+        e = db.get_epic(epic_id)
+        return epics.to_json(e, db.epic_tasks(epic_id)) if e else "no such epic"
+
+    @mcp.tool()
+    def approve_epic(epic_id: int, merge: bool = True) -> str:
+        """Approve a finished epic; merge=True merges its branch into the base branch."""
+        from . import epics
+        return epics.approve(db, epic_id, merge)
+
+    @mcp.tool()
     def list_tasks(status: str | None = None, limit: int = 20) -> str:
         """List recent tasks, optionally filtered by status
         (queued, running, needs_review, done, failed, cancelled)."""

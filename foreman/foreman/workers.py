@@ -11,11 +11,12 @@ from .config import Config
 from .llm import LLM
 
 
-def run_harness(cfg: Config, llm: LLM, wt: str, prompt: str, timeout: int) -> str:
+def run_harness(cfg: Config, llm: LLM, wt: str, prompt: str, timeout: int,
+                model: str | None = None) -> str:
     spec = cfg.harness
-    model = cfg.role_model("worker")
+    model = model or cfg.role_model("worker")
     if spec["name"] == "builtin" or not spec.get("cmd"):
-        return _builtin(llm, wt, prompt)
+        return _builtin(llm, wt, prompt, model)
 
     with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
         f.write(prompt)
@@ -67,11 +68,11 @@ def _repo_context(wt: str, budget: int = 60000) -> str:
     return "\n\n".join(out)
 
 
-def _builtin(llm: LLM, wt: str, prompt: str) -> str:
+def _builtin(llm: LLM, wt: str, prompt: str, model: str | None = None) -> str:
     text = llm.chat("worker", [
         {"role": "system", "content": BUILTIN_SYSTEM},
         {"role": "user", "content": f"{_repo_context(wt)}\n\n{prompt}"},
-    ], max_tokens=16384)
+    ], max_tokens=16384, model=model)
     m = re.search(r"```(?:diff|patch)?\s*\n(.*?)```", text, flags=re.S)
     if not m:
         return "worker returned no diff:\n" + text[-2000:]
@@ -91,3 +92,17 @@ def run_tests(wt: str, test_cmd: str | None, timeout: int) -> tuple[bool, str]:
         return False, f"tests timed out after {timeout}s"
     out = (p.stdout + "\n" + p.stderr).strip()
     return p.returncode == 0, f"exit={p.returncode}\n{out[-6000:]}"
+
+
+def take_screenshot(wt: str, cmd: str, out_png: str, timeout: int = 300) -> tuple[bool, str]:
+    """Run the task's screenshot command with FOREMAN_SHOT pointing at where the PNG must go.
+    For a web game: a Playwright script. For Godot: a --headless scene that saves the viewport."""
+    env = os.environ.copy()
+    env["FOREMAN_SHOT"] = out_png
+    try:
+        p = subprocess.run(cmd, cwd=wt, shell=True, env=env, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, f"screenshot command timed out after {timeout}s"
+    if p.returncode != 0 or not os.path.exists(out_png):
+        return False, f"screenshot failed (exit {p.returncode}): {(p.stdout + p.stderr)[-2000:]}"
+    return True, out_png

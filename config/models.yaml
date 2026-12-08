@@ -113,10 +113,14 @@ models:
 
 # Profiles = what to keep loaded together. Budget ~110 GB after raising the GPU wired limit.
 profiles:
-  default:          # worker + local planner, ~93 GB + KV
+  default:          # worker + local planner, ~95 GB + KV
     - qwen36-35b-a3b
     - gpt-oss-120b
     - bge-m3
+  game:             # worker + vision checker + coder for escalation; planning/review by Claude or gpt-oss on demand
+    - qwen36-35b-a3b
+    - qwen4-35b-a3b
+    - qwen3-coder-next
   coder-heavy:      # dedicated coder + accurate reviewer, ~76 GB + KV
     - qwen3-coder-next
     - qwen36-27b

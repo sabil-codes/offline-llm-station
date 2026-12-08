@@ -33,7 +33,19 @@ model_list:
       api_key: "none"
       timeout: 2400
 
+  - model_name: local-vision
+    litellm_params:
+      model: openai/Qwen4-35B-A3B-6bit      # vision-capable; checks game/UI screenshots
+      api_base: http://127.0.0.1:8000/v1
+      api_key: os.environ/OMLX_API_KEY
+      timeout: 600
+
   # ---------- Claude (optional; needs ANTHROPIC_API_KEY) ----------
+  - model_name: claude-worker
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
   - model_name: claude-planner
     litellm_params:
       model: anthropic/claude-opus-5-5

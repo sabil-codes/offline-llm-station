@@ -26,6 +26,14 @@ class NewTask(BaseModel):
     max_iters: int | None = None
 
 
+class NewEpic(BaseModel):
+    title: str
+    goal: str
+    repo: str
+    test_cmd: str | None = None
+    base_branch: str = "main"
+
+
 class Feedback(BaseModel):
     feedback: str
 
@@ -73,6 +81,22 @@ def create_app(cfg: Config, db: DB) -> FastAPI:
     @app.post("/api/tasks/{tid}/approve", dependencies=[Depends(auth)])
     def approve(tid: int, merge: bool = False):
         return {"result": actions.approve(db, tid, merge)}
+
+    @app.get("/api/epics", dependencies=[Depends(auth)])
+    def list_epics():
+        return [{**e, "tasks": db.epic_tasks(e["id"])} for e in db.list_epics()]
+
+    @app.post("/api/epics", dependencies=[Depends(auth)])
+    def add_epic(e: NewEpic):
+        repo = Path(e.repo).expanduser()
+        if not (repo / ".git").exists():
+            raise HTTPException(400, f"{e.repo} is not a git repo on this Mac")
+        return db.get_epic(db.add_epic(e.title, e.goal, str(repo), e.base_branch, e.test_cmd))
+
+    @app.post("/api/epics/{eid}/approve", dependencies=[Depends(auth)])
+    def approve_epic(eid: int, merge: bool = True):
+        from . import epics
+        return {"result": epics.approve(db, eid, merge)}
 
     @app.get("/healthz")
     def health():

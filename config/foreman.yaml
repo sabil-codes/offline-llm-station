@@ -11,6 +11,19 @@ roles:
   planner: local-planner      # swap to "claude-planner" to have Claude plan
   worker: local-worker        # what the coding harness talks to
   reviewer: local-reviewer    # swap to "claude-reviewer" for Claude reviews
+  architect: local-planner    # splits an epic into a task graph; "claude-planner" is worth it here
+  vision: local-vision        # checks screenshots for visual tasks (games, UI)
+
+# Escalation ladder for the worker. Each rung gets `iters_per_rung` attempts on a task,
+# then the next rung takes over with the full feedback history. Rungs marked cloud: true
+# are skipped unless allow_cloud is true (and ANTHROPIC_API_KEY is set for the gateway).
+escalation:
+  iters_per_rung: 2
+  allow_cloud: false
+  rungs:
+    - {model: local-worker}                  # Qwen3.6-35B-A3B: fast
+    - {model: local-coder-gguf}              # Qwen3-Coder-Next: different model, fresh eyes
+    - {model: claude-worker, cloud: true}    # last resort before a human
 
 # The coding harness that edits files inside the task's git worktree.
 # {prompt} {prompt_file} {model} {base_url} {api_key} are filled in by Foreman.
@@ -43,6 +56,7 @@ loop:
 
 workspace:
   root: ~/foreman/work       # git worktrees live here, one per task
+  memory: ~/foreman/memory   # per-repo lessons learned, fed back into prompts
   db: ~/foreman/foreman.db
   logs: ~/foreman/logs
 

@@ -7,6 +7,8 @@ Commands (only from TELEGRAM_CHAT_ID):
   /back 12 <feedback>        send back with feedback
   /approve 12 [merge]
   /cancel 12
+  /epic <repo> | <title> | <goal> [| <test cmd>]
+  /epics                     epic progress
 """
 from __future__ import annotations
 
@@ -53,6 +55,17 @@ def handle(db: DB, text: str) -> str:
         if cmd == "/approve":
             tid, _, m = rest.partition(" ")
             return actions.approve(db, int(tid), merge=m.strip() == "merge")
+        if cmd == "/epic":
+            parts = [p.strip() for p in rest.split("|")]
+            if len(parts) < 3:
+                return "usage: /epic <repo> | <title> | <goal> [| <test cmd>]"
+            repo = str(Path(parts[0]).expanduser())
+            if not Path(repo, ".git").exists():
+                return f"{repo} is not a git repo"
+            return f"epic {db.add_epic(parts[1], parts[2], repo, 'main', parts[3] if len(parts) > 3 else None)} queued"
+        if cmd == "/epics":
+            from . import epics
+            return "\n".join(epics.summary(e, db.epic_tasks(e["id"])) for e in db.list_epics()) or "no epics"
         if cmd == "/cancel":
             return actions.cancel(db, int(rest))
     except (ValueError, KeyError) as e:
