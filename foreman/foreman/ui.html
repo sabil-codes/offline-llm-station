@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Foreman</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f6f4; --fg:#1b1b1a; --mute:#6b6b66; --card:#fff; --line:#e2e2dd; --accent:#2f6f5e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151514; --fg:#ecece8; --mute:#9a9a93; --card:#1f1f1d; --line:#30302c; --accent:#6cc2a8; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); padding: env(safe-area-inset-top) 12px 40px; }
+  h1 { font-size:20px; margin:16px 0 8px; display:flex; justify-content:space-between; align-items:center; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:10px 0; }
+  .row { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  .st { font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--line); color:var(--mute); white-space:nowrap; }
+  .st.running { color:var(--accent); border-color:var(--accent); }
+  .st.needs_review { color:#b7791f; border-color:#b7791f; }
+  .st.failed { color:#c0392b; border-color:#c0392b; }
+  input, textarea, select { width:100%; font:inherit; padding:10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--fg); margin:4px 0; }
+  textarea { min-height:90px; }
+  button { font:inherit; padding:10px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; }
+  button.ghost { background:transparent; color:var(--accent); }
+  .ev { border-top:1px solid var(--line); padding:8px 0; font-size:13px; }
+  .ev b { color:var(--mute); font-weight:600; text-transform:uppercase; font-size:11px; }
+  pre { white-space:pre-wrap; word-break:break-word; margin:4px 0 0; font:12px/1.4 ui-monospace, Menlo, monospace; }
+  .mute { color:var(--mute); font-size:13px; }
+  .actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<h1><span>Foreman</span><button class="ghost" onclick="showNew()">+ Task</button></h1>
+<div id="view"></div>
+<script>
+const qs = new URLSearchParams(location.search);
+if (qs.get("t")) localStorage.setItem("ftoken", qs.get("t"));
+const TOKEN = localStorage.getItem("ftoken") || "";
+const H = {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"};
+const api = (p, o={}) => fetch(p, {headers:H, ...o}).then(r => r.ok ? r.json() : r.text().then(t => {throw new Error(t)}));
+const esc = s => String(s ?? "").replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const view = document.getElementById("view");
+let timer;
+
+async function list() {
+  clearTimeout(timer);
+  const tasks = await api("/api/tasks");
+  view.innerHTML = tasks.length ? tasks.map(t => `
+    <div class="card" onclick="detail(${t.id})">
+      <div class="row"><strong>#${t.id} ${esc(t.title)}</strong><span class="st ${t.status}">${t.status.replace("_"," ")}</span></div>
+      <div class="mute">${esc(t.repo.split("/").pop())} · iteration ${t.iteration}</div>
+    </div>`).join("") : `<p class="mute">No tasks yet. Tap + Task.</p>`;
+  timer = setTimeout(list, 8000);
+}
+
+async function detail(id) {
+  clearTimeout(timer);
+  const {task:t, events} = await api(`/api/tasks/${id}`);
+  view.innerHTML = `
+    <p><a href="#" onclick="list();return false">← all tasks</a></p>
+    <div class="card">
+      <div class="row"><strong>#${t.id} ${esc(t.title)}</strong><span class="st ${t.status}">${t.status.replace("_"," ")}</span></div>
+      <p class="mute">${esc(t.repo)} → ${esc(t.branch || "")}</p>
+      <pre>${esc(t.goal)}</pre>
+      ${t.result ? `<p><strong>Result</strong></p><pre>${esc(t.result)}</pre>` : ""}
+      <div class="actions">
+        ${t.status === "needs_review" ? `<button onclick="act(${id},'approve')">Approve</button><button class="ghost" onclick="act(${id},'approve?merge=true')">Approve + merge</button>` : ""}
+        ${["queued","running"].includes(t.status) ? `<button class="ghost" onclick="act(${id},'cancel')">Cancel</button>` : ""}
+      </div>
+      ${t.status !== "running" ? `<textarea id="fb" placeholder="Tell it what to change, then Send back"></textarea>
+        <button class="ghost" onclick="revise(${id})">Send back with feedback</button>` : ""}
+    </div>
+    <div class="card">${events.slice().reverse().map(e => `
+      <div class="ev"><b>${e.kind}</b> <span class="mute">${new Date(e.ts*1000).toLocaleString()}</span><pre>${esc(e.message)}</pre></div>`).join("")}
+    </div>`;
+  if (["queued","running"].includes(t.status)) timer = setTimeout(() => detail(id), 5000);
+}
+
+async function act(id, what) { alert((await api(`/api/tasks/${id}/${what}`, {method:"POST"})).result); detail(id); }
+async function revise(id) {
+  const feedback = document.getElementById("fb").value.trim(); if (!feedback) return;
+  alert((await api(`/api/tasks/${id}/revise`, {method:"POST", body:JSON.stringify({feedback})})).result); detail(id);
+}
+
+function showNew() {
+  clearTimeout(timer);
+  view.innerHTML = `
+    <p><a href="#" onclick="list();return false">← all tasks</a></p>
+    <div class="card">
+      <input id="title" placeholder="Short title">
+      <input id="repo" placeholder="Repo path on the Mac, e.g. ~/code/my-game" value="${esc(localStorage.getItem("lastRepo")||"")}">
+      <textarea id="goal" placeholder="What should be done? Be specific about the outcome."></textarea>
+      <input id="test" placeholder="Test command (optional), e.g. npm test">
+      <input id="base" placeholder="Base branch" value="main">
+      <button onclick="create()">Queue it</button>
+    </div>`;
+}
+async function create() {
+  const g = id => document.getElementById(id).value.trim();
+  localStorage.setItem("lastRepo", g("repo"));
+  try {
+    const t = await api("/api/tasks", {method:"POST", body:JSON.stringify({title:g("title"), goal:g("goal"), repo:g("repo"), test_cmd:g("test")||null, base_branch:g("base")||"main"})});
+    detail(t.id);
+  } catch (e) { alert(e.message); }
+}
+list().catch(e => view.innerHTML = `<p class="mute">Could not load tasks (${esc(e.message)}). Open this page once as /?t=YOUR_TOKEN.</p>`);
+</script>
+</body>
+</html>

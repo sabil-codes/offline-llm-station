@@ -1,0 +1,58 @@
+# Foreman: the orchestrator that runs agent loops on your repos.
+# Every model is reached through ONE OpenAI-compatible gateway (LiteLLM on :4000),
+# so swapping a local model for Claude (or anything else) is a one-line change here.
+
+gateway:
+  base_url: http://127.0.0.1:4000/v1
+  api_key_env: LITELLM_MASTER_KEY     # read from ~/.config/foreman/env
+
+# Which model alias (defined in config/litellm.yaml) plays each role.
+roles:
+  planner: local-planner      # swap to "claude-planner" to have Claude plan
+  worker: local-worker        # what the coding harness talks to
+  reviewer: local-reviewer    # swap to "claude-reviewer" for Claude reviews
+
+# The coding harness that edits files inside the task's git worktree.
+# {prompt} {prompt_file} {model} {base_url} {api_key} are filled in by Foreman.
+harness: opencode
+harnesses:
+  opencode:
+    # OpenCode: smaller tool prompt (~10K tokens) than Claude Code (~25K): matters on M1 prefill.
+    cmd: ["opencode", "run", "--model", "gateway/{model}", "{prompt}"]
+  aider:
+    cmd: ["aider", "--yes-always", "--no-auto-commits", "--model", "openai/{model}",
+          "--openai-api-base", "{base_url}", "--openai-api-key", "{api_key}",
+          "--message-file", "{prompt_file}"]
+  claude-code:
+    # Claude Code headless, pointed at the gateway's Anthropic-compatible endpoint (local models).
+    cmd: ["claude", "-p", "--dangerously-skip-permissions", "--model", "{model}"]
+    stdin: true                # prompt is piped on stdin
+    env:
+      ANTHROPIC_BASE_URL: "http://127.0.0.1:4000"
+      ANTHROPIC_AUTH_TOKEN: "{api_key}"
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+  builtin:
+    # No external tool: Foreman asks the worker model for a unified diff and applies it.
+    cmd: []
+
+loop:
+  max_iterations: 6          # worker->test->review cycles per task before giving up
+  step_timeout_s: 2400       # kill a harness run after 40 min
+  test_timeout_s: 900
+  poll_interval_s: 5
+
+workspace:
+  root: ~/foreman/work       # git worktrees live here, one per task
+  db: ~/foreman/foreman.db
+  logs: ~/foreman/logs
+
+notify:
+  ntfy_url: https://ntfy.sh   # or your own ntfy server on the tailnet
+  ntfy_topic_env: NTFY_TOPIC  # pick a long random topic name
+  telegram_token_env: TELEGRAM_BOT_TOKEN
+  telegram_chat_id_env: TELEGRAM_CHAT_ID
+
+api:
+  host: 127.0.0.1            # exposed to your tailnet by `tailscale serve` (HTTPS), never the internet
+  port: 7777
+  token_env: FOREMAN_TOKEN

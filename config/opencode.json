@@ -1,0 +1,22 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "gateway": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local gateway (LiteLLM)",
+      "options": {
+        "baseURL": "http://127.0.0.1:4000/v1",
+        "apiKey": "{env:LITELLM_MASTER_KEY}"
+      },
+      "models": {
+        "local-worker":     { "name": "Qwen3.6 35B-A3B (local worker)", "limit": { "context": 131072, "output": 16384 } },
+        "local-planner":    { "name": "gpt-oss-120b (local planner)",   "limit": { "context": 131072, "output": 16384 } },
+        "local-coder-gguf": { "name": "Qwen3-Coder-Next (llama.cpp)",   "limit": { "context": 131072, "output": 16384 } },
+        "claude-planner":   { "name": "Claude Opus via gateway",        "limit": { "context": 200000, "output": 32000 } }
+      }
+    }
+  },
+  "model": "gateway/local-worker",
+  "autoupdate": false,
+  "permission": { "edit": "allow", "bash": "allow", "webfetch": "deny" }
+}

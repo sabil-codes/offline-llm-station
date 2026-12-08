@@ -1,0 +1,66 @@
+# LiteLLM gateway on :4000: one OpenAI-compatible (/v1/chat/completions) and
+# Anthropic-compatible (/v1/messages) endpoint in front of every model.
+# Local models are served by oMLX (:8000, MLX) and llama-server (:8080, GGUF).
+# Model names after "openai/" must match what GET http://127.0.0.1:8000/v1/models lists.
+
+model_list:
+  # ---------- role aliases (what Foreman, OpenCode, Claude Code use) ----------
+  - model_name: local-worker
+    litellm_params:
+      model: openai/Qwen3.6-35B-A3B-6bit
+      api_base: http://127.0.0.1:8000/v1
+      api_key: os.environ/OMLX_API_KEY
+      timeout: 2400
+
+  - model_name: local-planner
+    litellm_params:
+      model: openai/gpt-oss-120b-MXFP4-Q8
+      api_base: http://127.0.0.1:8000/v1
+      api_key: os.environ/OMLX_API_KEY
+      timeout: 1200
+
+  - model_name: local-reviewer
+    litellm_params:
+      model: openai/gpt-oss-120b-MXFP4-Q8
+      api_base: http://127.0.0.1:8000/v1
+      api_key: os.environ/OMLX_API_KEY
+      timeout: 1200
+
+  - model_name: local-coder-gguf
+    litellm_params:
+      model: openai/qwen3-coder-next
+      api_base: http://127.0.0.1:8080/v1
+      api_key: "none"
+      timeout: 2400
+
+  # ---------- Claude (optional; needs ANTHROPIC_API_KEY) ----------
+  - model_name: claude-planner
+    litellm_params:
+      model: anthropic/claude-opus-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  - model_name: claude-reviewer
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # Claude Code sends background "haiku" calls; route them to the fast local worker
+  # so it never phones home when pointed at this gateway.
+  - model_name: claude-haiku-*
+    litellm_params:
+      model: openai/Qwen3.6-35B-A3B-6bit
+      api_base: http://127.0.0.1:8000/v1
+      api_key: os.environ/OMLX_API_KEY
+
+router_settings:
+  # If Claude is down or out of budget, fall back to the local planner.
+  fallbacks:
+    - claude-planner: [local-planner]
+    - claude-reviewer: [local-reviewer]
+
+litellm_settings:
+  drop_params: true          # local servers ignore unknown OpenAI params instead of erroring
+  request_timeout: 2400
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

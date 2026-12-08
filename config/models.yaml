@@ -1,0 +1,128 @@
+# Model catalog for a Mac Studio M1 Ultra, 128 GB unified memory.
+#
+# Memory rule of thumb: weights_GB ~= total_params_B * bits / 8 (+5-10% overhead),
+# plus KV cache for context. MoE: TOTAL params decide memory, ACTIVE params decide speed.
+# Decode ceiling ~= 800 GB/s / (active_params_B * bits / 8). Expect 55-70% of that.
+#
+# Speeds below are ESTIMATES for M1 Ultra (bandwidth math + community data on
+# neighbouring chips). Run scripts/bench.sh on your Mac and replace them.
+#
+# Repo ids: the base repos are confirmed; quantized repo ids change often.
+# setup/20-models.sh checks each id before downloading and tells you if it's gone.
+# Search https://huggingface.co/mlx-community or https://huggingface.co/unsloth for the latest.
+
+models:
+  # ---- Fast agentic worker (the one that runs the loops) ----
+  qwen36-35b-a3b:
+    role: worker
+    params: "35B total / 3B active (MoE)"
+    format: mlx
+    quant: "6-bit (or oQ5 / DWQ 4-bit)"
+    repo: mlx-community/Qwen3.6-35B-A3B-6bit
+    base_repo: Qwen/Qwen3.6-35B-A3B
+    weights_gb: 29
+    est_decode_tps: "60-90"
+    notes: "73.4 SWE-bench Verified (vendor). Best speed/quality worker for long loops."
+
+  qwen3-coder-next:
+    role: worker
+    params: "80B total / 3B active (MoE)"
+    format: gguf
+    quant: "UD-Q4_K_XL"
+    repo: unsloth/Qwen3-Coder-Next-GGUF
+    include: "*UD-Q4_K_XL*"
+    weights_gb: 48
+    est_decode_tps: "40-60"
+    notes: "70.6 SWE-bench Verified (vendor). Dedicated coder, 256K context. Works on stock llama.cpp/Ollama."
+
+  # ---- Planner / reasoner / reviewer (local) ----
+  gpt-oss-120b:
+    role: planner
+    params: "117B total / 5B active (MoE)"
+    format: mlx
+    quant: "MXFP4 (native; do not re-quantize)"
+    repo: mlx-community/gpt-oss-120b-MXFP4-Q8
+    gguf_repo: ggml-org/gpt-oss-120b-GGUF
+    weights_gb: 64
+    est_decode_tps: "40-60"
+    notes: "Strong reasoning + tool use, shipped natively in 4-bit. Default local planner."
+
+  nemotron-3-super:
+    role: planner
+    params: "120B total / 12B active (hybrid Mamba-Transformer MoE)"
+    format: gguf
+    quant: "UD-IQ4_XS"
+    repo: unsloth/NVIDIA-Nemotron-3-Super-120B-A12B-GGUF
+    include: "*UD-IQ4_XS*"
+    base_repo: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4
+    weights_gb: 63
+    est_decode_tps: "18-28"
+    notes: "Built for agentic/long-context work. Slower than gpt-oss; try it as a reviewer."
+
+  # ---- Accuracy-first dense model (slow on M1, great as reviewer) ----
+  qwen36-27b:
+    role: reviewer
+    params: "27B dense"
+    format: mlx
+    quant: "8-bit"
+    repo: mlx-community/Qwen3.6-27B-8bit
+    base_repo: Qwen/Qwen3.6-27B
+    weights_gb: 28
+    est_decode_tps: "18-24"
+    notes: "77.2 SWE-bench Verified (vendor), highest in its size. Dense = slow prefill on M1. Pair with a draft model."
+
+  # ---- General / multimodal / long context ----
+  qwen4-35b-a3b:
+    role: general
+    params: "35B total / 3B active (MoE), vision, 1M context"
+    format: mlx
+    quant: "6-bit"
+    repo: mlx-community/Qwen4-35B-A3B-6bit
+    weights_gb: 29
+    est_decode_tps: "60-90"
+    notes: "Released 4 Dec 2026, Apache 2.0. Newest; verify agent quality yourself before making it the worker."
+
+  # ---- Quality ceiling experiment (takes the whole machine) ----
+  inkling-small-q2:
+    role: experiment
+    params: "276B total / 12B active (MoE)"
+    format: mlx
+    quant: "2-bit (only oMLX can load it today)"
+    repo: mlx-community/Inkling-Small-2bit
+    base_repo: thinkingmachines/Inkling-Small
+    weights_gb: 88
+    est_decode_tps: "15-25"
+    notes: "80.2 SWE-bench Verified at full precision (vendor). 2-bit loses an unknown amount. ~8-16K context only. Run alone."
+
+  # ---- Draft model for speculative decoding with dense models ----
+  qwen3-0.6b-draft:
+    role: draft
+    params: "0.6B dense"
+    format: mlx
+    quant: "8-bit"
+    repo: mlx-community/Qwen3-0.6B-8bit
+    weights_gb: 1
+    notes: "Draft for qwen36-27b. Must share the tokenizer family with the target."
+
+  # ---- Embeddings for repo search / memory ----
+  bge-m3:
+    role: embed
+    format: mlx
+    repo: mlx-community/bge-m3-mlx-fp16
+    weights_gb: 2
+
+# Profiles = what to keep loaded together. Budget ~110 GB after raising the GPU wired limit.
+profiles:
+  default:          # worker + local planner, ~93 GB + KV
+    - qwen36-35b-a3b
+    - gpt-oss-120b
+    - bge-m3
+  coder-heavy:      # dedicated coder + accurate reviewer, ~76 GB + KV
+    - qwen3-coder-next
+    - qwen36-27b
+    - qwen3-0.6b-draft
+  claude-planner:   # Claude plans/reviews; local box only runs workers, lots of KV room
+    - qwen36-35b-a3b
+    - qwen3-coder-next
+  ceiling:          # one huge model, nothing else
+    - inkling-small-q2
